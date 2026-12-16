@@ -5,6 +5,7 @@ use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -438,6 +439,23 @@ fn format_time(seconds: f64) -> String {
 }
 
 fn main() -> eframe::Result<()> {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(root) = exe.parent() {
+            let plugin_dir = root.join("plugins");
+            if plugin_dir.is_dir() {
+                std::env::set_var("GST_PLUGIN_PATH", &plugin_dir);
+                std::env::set_var("GST_PLUGIN_SYSTEM_PATH", &plugin_dir);
+            }
+
+            let path = std::env::var_os("PATH").unwrap_or_else(|| OsString::new());
+            let mut paths = vec![root.to_path_buf()];
+            paths.extend(std::env::split_paths(&path));
+            if let Ok(updated_path) = std::env::join_paths(paths) {
+                std::env::set_var("PATH", updated_path);
+            }
+        }
+    }
+
     gst::init().expect("Error al inicializar GStreamer");
 
     let options = eframe::NativeOptions {

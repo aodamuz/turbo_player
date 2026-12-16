@@ -5,6 +5,9 @@ on:
   push:
     branches: [ "main" ]
 
+permissions:
+  contents: write
+
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -28,7 +31,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path C:\gst_tmp | Out-Null
-          $ver = "1.24.10"
+          $ver = "1.26.10"
           $base = "https://gstreamer.freedesktop.org/data/pkg/windows/$ver/msvc"
           $runtimeMsi = "C:\gst_tmp\gstreamer-1.0-msvc-x86_64-$ver.msi"
           $develMsi = "C:\gst_tmp\gstreamer-1.0-devel-msvc-x86_64-$ver.msi"
@@ -36,8 +39,23 @@ jobs:
           Invoke-WebRequest -Uri "$base/gstreamer-1.0-msvc-x86_64-$ver.msi" -OutFile $runtimeMsi
           Invoke-WebRequest -Uri "$base/gstreamer-1.0-devel-msvc-x86_64-$ver.msi" -OutFile $develMsi
 
-          Start-Process msiexec.exe -ArgumentList "/i `"$runtimeMsi`" INSTALLDIR=C:\gstreamer /qn /norestart" -Wait
-          Start-Process msiexec.exe -ArgumentList "/i `"$develMsi`" INSTALLDIR=C:\gstreamer /qn /norestart" -Wait
+          $runtimeHash = "A863BF3FAA49E9F33BD3CC42967B473482D4DC98655ED95CBA1AC59F26FB0CFB"
+          $develHash = "8487A115FEA3B0B0B4C55A9A413AD1ADAB0FE78F6681FEEDC60858A48613A121"
+          if ((Get-FileHash $runtimeMsi -Algorithm SHA256).Hash -ne $runtimeHash) {
+            throw "El hash del instalador runtime de GStreamer no coincide"
+          }
+          if ((Get-FileHash $develMsi -Algorithm SHA256).Hash -ne $develHash) {
+            throw "El hash del instalador de desarrollo de GStreamer no coincide"
+          }
+
+          $runtimeProcess = Start-Process msiexec.exe -ArgumentList "/i `"$runtimeMsi`" ADDLOCAL=ALL INSTALLDIR=C:\gstreamer /qn /norestart" -Wait -PassThru
+          if ($runtimeProcess.ExitCode -notin @(0, 3010)) {
+            throw "No se pudo instalar GStreamer runtime (codigo $($runtimeProcess.ExitCode))"
+          }
+          $develProcess = Start-Process msiexec.exe -ArgumentList "/i `"$develMsi`" ADDLOCAL=ALL INSTALLDIR=C:\gstreamer /qn /norestart" -Wait -PassThru
+          if ($develProcess.ExitCode -notin @(0, 3010)) {
+            throw "No se pudieron instalar los archivos de desarrollo de GStreamer (codigo $($develProcess.ExitCode))"
+          }
 
           $inspect = Get-ChildItem -Path C:\ -Filter "gst-inspect-1.0.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $inspect) {
@@ -56,9 +74,30 @@ jobs:
           $ErrorActionPreference = "Stop"
           cargo build --release --target x86_64-pc-windows-msvc
 
-      - name: Upload Windows artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: turbo_player-windows-x64
-          path: target/x86_64-pc-windows-msvc/release/turbo_player.exe
-          if-no-files-found: error
+      - name: Publish latest Windows executable
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = "target/x86_64-pc-windows-msvc/release/turbo_player.exe"
+          $tag = "windows-latest"
+          $notes = "Build automatico desde el commit $env:GITHUB_SHA. Requiere GStreamer MSVC 1.26.10 instalado en Windows."
+
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $exe --repo $env:GITHUB_REPOSITORY --clobber
+            if ($LASTEXITCODE -ne 0) {
+              throw "No se pudo actualizar el ejecutable de la Release"
+            }
+            gh release edit $tag --repo $env:GITHUB_REPOSITORY --notes $notes
+          } else {
+            gh release create $tag $exe --repo $env:GITHUB_REPOSITORY --title "TurboPlayer Windows (latest)" --notes $notes
+          }
+          if ($LASTEXITCODE -ne 0) {
+            throw "No se pudo publicar el ejecutable en la Release"
+          }
+
+          $assetUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/turbo_player.exe"
+          "Descarga directa del ejecutable: [$assetUrl]($assetUrl)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
