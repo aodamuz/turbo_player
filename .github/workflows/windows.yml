@@ -16,7 +16,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -73,6 +73,13 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           cargo build --release --target x86_64-pc-windows-msvc
+
+      - name: Upload Windows executable
+        uses: actions/upload-artifact@v7
+        with:
+          name: turbo_player-windows-x64
+          path: target/x86_64-pc-windows-msvc/release/turbo_player.exe
+          if-no-files-found: error
 
       - name: Publish latest Windows executable
         if: github.ref == 'refs/heads/main'
