@@ -56,9 +56,36 @@ jobs:
           $ErrorActionPreference = "Stop"
           cargo build --release --target x86_64-pc-windows-msvc
 
+      - name: Package portable Windows application
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dist = Join-Path $PWD "dist"
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+
+          Copy-Item "target/x86_64-pc-windows-msvc/release/turbo_player.exe" $dist
+
+          $gstRoot = (Get-ChildItem -Path C:\ -Filter "gst-inspect-1.0.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1)
+          if (-not $gstRoot) {
+            throw "GStreamer no esta disponible para empaquetar"
+          }
+          $gstRoot = Split-Path (Split-Path $gstRoot.FullName -Parent) -Parent
+
+          Copy-Item "$gstRoot/bin/*.dll" $dist -Recurse -Force
+          New-Item -ItemType Directory -Force -Path "$dist/plugins" | Out-Null
+          Copy-Item "$gstRoot/lib/gstreamer-1.0/*.dll" "$dist/plugins" -Recurse -Force
+
+          $shareDir = "$gstRoot/share/gstreamer-1.0"
+          if (Test-Path $shareDir) {
+            New-Item -ItemType Directory -Force -Path "$dist/share" | Out-Null
+            Copy-Item $shareDir "$dist/share/gstreamer-1.0" -Recurse -Force
+          }
+
+          Compress-Archive -Path "$dist/*" -DestinationPath "turbo_player-windows-x64.zip" -Force
+
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
           name: turbo_player-windows-x64
-          path: target/x86_64-pc-windows-msvc/release/turbo_player.exe
+          path: turbo_player-windows-x64.zip
           if-no-files-found: error
