@@ -5,6 +5,9 @@ on:
   push:
     branches: [ "main" ]
 
+permissions:
+  contents: write
+
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -71,36 +74,30 @@ jobs:
           $ErrorActionPreference = "Stop"
           cargo build --release --target x86_64-pc-windows-msvc
 
-      - name: Package portable Windows application
+      - name: Publish latest Windows executable
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $dist = Join-Path $PWD "dist"
-          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          $exe = "target/x86_64-pc-windows-msvc/release/turbo_player.exe"
+          $tag = "windows-latest"
+          $notes = "Build automatico desde el commit $env:GITHUB_SHA. Requiere GStreamer MSVC 1.26.10 instalado en Windows."
 
-          Copy-Item "target/x86_64-pc-windows-msvc/release/turbo_player.exe" $dist
-
-          $gstRoot = (Get-ChildItem -Path C:\ -Filter "gst-inspect-1.0.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1)
-          if (-not $gstRoot) {
-            throw "GStreamer no esta disponible para empaquetar"
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $exe --repo $env:GITHUB_REPOSITORY --clobber
+            if ($LASTEXITCODE -ne 0) {
+              throw "No se pudo actualizar el ejecutable de la Release"
+            }
+            gh release edit $tag --repo $env:GITHUB_REPOSITORY --notes $notes
+          } else {
+            gh release create $tag $exe --repo $env:GITHUB_REPOSITORY --title "TurboPlayer Windows (latest)" --notes $notes
           }
-          $gstRoot = Split-Path (Split-Path $gstRoot.FullName -Parent) -Parent
-
-          Copy-Item "$gstRoot/bin/*.dll" $dist -Recurse -Force
-          New-Item -ItemType Directory -Force -Path "$dist/plugins" | Out-Null
-          Copy-Item "$gstRoot/lib/gstreamer-1.0/*.dll" "$dist/plugins" -Recurse -Force
-
-          $shareDir = "$gstRoot/share/gstreamer-1.0"
-          if (Test-Path $shareDir) {
-            New-Item -ItemType Directory -Force -Path "$dist/share" | Out-Null
-            Copy-Item $shareDir "$dist/share/gstreamer-1.0" -Recurse -Force
+          if ($LASTEXITCODE -ne 0) {
+            throw "No se pudo publicar el ejecutable en la Release"
           }
 
-          Compress-Archive -Path "$dist/*" -DestinationPath "turbo_player-windows-x64.zip" -Force
-
-      - name: Upload Windows artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: turbo_player-windows-x64
-          path: turbo_player-windows-x64.zip
-          if-no-files-found: error
+          $assetUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/turbo_player.exe"
+          "Descarga directa del ejecutable: [$assetUrl]($assetUrl)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
